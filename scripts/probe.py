@@ -2,7 +2,7 @@ import urllib.request, gzip, re, html, os, time
 from datetime import datetime, timezone
 groups = {
 "Sapphic Garden": ("https://sapphicgarden.com/series-rating/", ["gap","the-loyal-pin","the-air"], r"(\d+(?:\.\d+)?)\s*จาก\s*([\d,]+)\s*คะแนน"),
-"BLGLFlix": ("https://blglflix.com/titles/", ["gap","the-loyal-pin","the-air","uranus2324"], r"(\d+(?:\.\d+)?)\s*fan score\s*·\s*([\d,]+)\s*votes"),
+"BLGLFlix": ("https://blglflix.com/titles/", ["gap","the-loyal-pin","the-air","uranus2324"], r"(\d+(?:\.\d+)?)\s*(?:/\s*10\s*)?fan score\s*[·•|]?\s*([\d,]+)\s*(?:votes|ratings)"),
 "MyDramaList": ("https://mydramalist.com/", ["707221-gap","756591-pin-phak","784758-the-air","754739-uranus-2324","811580-uranus2325-special-version"], r"(\d+(?:\.\d+)?)\s*/\s*10\s*from\s*([\d,]+)\s*users")
 }
 def download(url):
@@ -33,7 +33,15 @@ for site,(base,slugs,pattern) in groups.items():
             visible=re.sub(r"\s+"," ",html.unescape(re.sub(r"<[^>]+>"," ",source)))
             if re.search(r"request is being verified|just a moment|one moment, please|verify you are human",visible,re.I):
                 raise ValueError("Verification page")
-            matches=re.findall(pattern,visible,re.I)
+            title=re.search(r"<title[^>]*>(.*?)</title>",raw.decode("utf-8","replace"),re.I|re.S)
+            lines.append(f"  Page title: {html.unescape(title.group(1))[:160] if title else 'missing'}")
+            if site in ("BLGLFlix","Sapphic Garden"):
+                hints=list(re.finditer(r"fan\s*score|aggregateRating|ratingValue|คะแนน|จาก\s*[\d,]+",visible,re.I))
+                for hint in hints[:8]:
+                    lines.append("  Evidence: "+visible[max(0,hint.start()-65):hint.end()+80])
+                for h in list(re.finditer(r'"(?:ratingValue|ratingCount)"\s*:\s*"?[\d.,]+',raw.decode("utf-8","replace"),re.I))[:8]:
+                    lines.append("  Structured field: "+h.group(0))
+            matches=list(set(re.findall(pattern,visible,re.I)))
             if len(matches)!=1 or not 1<=float(matches[0][0])<=10:
                 raise ValueError("No unique valid rating match")
             lines.append(f"{site} {slug}: candidate {matches[0][0]}")

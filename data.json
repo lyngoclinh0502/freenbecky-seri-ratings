@@ -2,69 +2,69 @@
   "items": {
     "IMDb/tt23725386": {
       "score": 8.5,
-      "verified": "2026-12-18T18:05:41.243903+00:00",
+      "verified": "2026-12-18T18:22:55.675793+00:00",
       "stale": false,
-      "delta": null
+      "delta": 0.0
     },
     "IMDb/tt31790849": {
       "score": 8.8,
-      "verified": "2026-12-18T18:05:41.243903+00:00",
+      "verified": "2026-12-18T18:22:55.675793+00:00",
       "stale": false,
-      "delta": null
+      "delta": 0.0
     },
     "IMDb/tt36626294": {
       "score": 8.4,
-      "verified": "2026-12-18T18:05:41.243903+00:00",
+      "verified": "2026-12-18T18:22:55.675793+00:00",
       "stale": false,
-      "delta": null
+      "delta": 0.0
     },
     "IMDb/tt28766949": {
       "score": 6.3,
-      "verified": "2026-12-18T18:05:41.243903+00:00",
+      "verified": "2026-12-18T18:22:55.675793+00:00",
       "stale": false,
-      "delta": null
+      "delta": 0.0
     },
     "Sapphic Garden/the-loyal-pin": {
       "score": 9.6,
       "verified": "2026-12-18T18:05:41.243903+00:00",
-      "stale": false,
+      "stale": true,
       "delta": null
     },
     "Sapphic Garden/the-air": {
       "score": 9.6,
       "verified": "2026-12-18T18:05:41.243903+00:00",
-      "stale": false,
+      "stale": true,
       "delta": null
     },
     "MyDramaList/707221-gap": {
       "score": 7.7,
-      "verified": "2026-12-18T18:05:41.243903+00:00",
+      "verified": "2026-12-18T18:22:55.675793+00:00",
       "stale": false,
-      "delta": null
+      "delta": 0.0
     },
     "MyDramaList/756591-pin-phak": {
       "score": 8.4,
-      "verified": "2026-12-18T18:05:41.243903+00:00",
+      "verified": "2026-12-18T18:22:55.675793+00:00",
       "stale": false,
-      "delta": null
+      "delta": 0.0
     },
     "MyDramaList/784758-the-air": {
       "score": 8.2,
-      "verified": "2026-12-18T18:05:41.243903+00:00",
+      "verified": "2026-12-18T18:22:55.675793+00:00",
       "stale": false,
-      "delta": null
+      "delta": 0.0
     },
     "MyDramaList/754739-uranus-2324": {
       "score": 7.7,
-      "verified": "2026-12-18T18:05:41.243903+00:00",
+      "verified": "2026-12-18T18:22:55.675793+00:00",
       "stale": false,
-      "delta": null
+      "delta": 0.0
     },
     "MyDramaList/811580-uranus2325-special-version": {
       "score": 7.7,
-      "verified": "2026-12-18T18:05:41.243903+00:00",
+      "verified": "2026-12-18T18:22:55.675793+00:00",
       "stale": false,
-      "delta": null
+      "delta": 0.0
     },
     "Sapphic Garden/gap": {
       "score": 9.6,
@@ -120,6 +120,6 @@
       }
     }
   ],
-  "checked": "2026-12-18T18:05:41.243903+00:00",
-  "coverage": 11
+  "checked": "2026-12-18T18:22:55.675793+00:00",
+  "coverage": 9
 }

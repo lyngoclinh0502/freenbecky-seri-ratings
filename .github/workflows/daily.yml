@@ -6,8 +6,12 @@ on:
   push:
     paths:
       - '.github/workflows/daily.yml'
+      - 'index.html'
+      - 'scripts/update.py'
 permissions:
   contents: write
+  pages: write
+  id-token: write
 concurrency:
   group: daily-ratings
   cancel-in-progress: false
@@ -28,3 +32,20 @@ jobs:
           git add data.json
           git diff --cached --quiet || git commit -m "Daily rating snapshot"
           git push
+      - name: Prepare website
+        run: |
+          mkdir -p _site
+          cp index.html data.json _site/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+  deploy:
+    needs: update
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy website
+        id: deployment
+        uses: actions/deploy-pages@v4

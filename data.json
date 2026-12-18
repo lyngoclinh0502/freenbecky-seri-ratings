@@ -65,6 +65,36 @@
       "verified": "2026-12-18T18:05:41.243903+00:00",
       "stale": false,
       "delta": null
+    },
+    "Sapphic Garden/gap": {
+      "score": 9.6,
+      "verified": "2026-12-18T17:57:11+00:00",
+      "stale": true,
+      "delta": null
+    },
+    "BLGLFlix/gap": {
+      "score": 9.2,
+      "verified": "2026-12-18T17:57:11+00:00",
+      "stale": true,
+      "delta": null
+    },
+    "BLGLFlix/the-loyal-pin": {
+      "score": 9.1,
+      "verified": "2026-12-18T17:57:11+00:00",
+      "stale": true,
+      "delta": null
+    },
+    "BLGLFlix/the-air": {
+      "score": 9.2,
+      "verified": "2026-12-18T17:57:11+00:00",
+      "stale": true,
+      "delta": null
+    },
+    "BLGLFlix/uranus2324": {
+      "score": 9.2,
+      "verified": "2026-12-18T17:57:11+00:00",
+      "stale": true,
+      "delta": null
     }
   },
   "history": [
@@ -81,9 +111,15 @@
         "MyDramaList/756591-pin-phak": 8.4,
         "MyDramaList/784758-the-air": 8.2,
         "MyDramaList/754739-uranus-2324": 7.7,
-        "MyDramaList/811580-uranus2325-special-version": 7.7
+        "MyDramaList/811580-uranus2325-special-version": 7.7,
+        "Sapphic Garden/gap": 9.6,
+        "BLGLFlix/gap": 9.2,
+        "BLGLFlix/the-loyal-pin": 9.1,
+        "BLGLFlix/the-air": 9.2,
+        "BLGLFlix/uranus2324": 9.2
       }
     }
   ],
-  "checked": "2026-12-18T18:05:41.243903+00:00"
+  "checked": "2026-12-18T18:05:41.243903+00:00",
+  "coverage": 11
 }

@@ -1,4 +1,4 @@
-import urllib.request, gzip, re, html, os, time
+import urllib.error, urllib.request, gzip, re, html, os, time
 from datetime import datetime, timezone
 groups = {
 "Sapphic Garden": ("https://sapphicgarden.com/series-rating/", ["gap","the-loyal-pin","the-air"], r"(\d+(?:\.\d+)?)\s*จาก\s*([\d,]+)\s*คะแนน"),
@@ -6,8 +6,20 @@ groups = {
 "MyDramaList": ("https://mydramalist.com/", ["707221-gap","756591-pin-phak","784758-the-air","754739-uranus-2324","811580-uranus2325-special-version"], r"(\d+(?:\.\d+)?)\s*/\s*10\s*from\s*([\d,]+)\s*users")
 }
 def download(url):
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent":"FreenBeckyRatingBoard/1.0 (read-only daily rating check)"}), timeout=30) as r:
-        return r.read(), r.headers.get("Last-Modified")
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent":"FreenBeckyRatingBoard/1.0 (read-only daily rating check)"}), timeout=20) as r:
+                if r.headers.get("cf-mitigated") == "challenge":
+                    raise ValueError("Cloudflare challenge")
+                return r.read(), r.headers.get("Last-Modified")
+        except urllib.error.HTTPError as e:
+            print("HTTP", e.code, "cf-ray:", e.headers.get("cf-ray"), "cf-mitigated:", e.headers.get("cf-mitigated"))
+            if e.code not in (500, 502, 503, 504) or e.headers.get("cf-mitigated") == "challenge" or attempt == 2:
+                raise
+        except (urllib.error.URLError, TimeoutError):
+            if attempt == 2:
+                raise
+        time.sleep(5 * (attempt + 1))
 lines=[datetime.now(timezone.utc).isoformat()]
 ok=0
 scores={}
@@ -68,6 +80,13 @@ for key,score in scores.items():
     old=data["items"].get(key,{})
     data["items"][key]={"score":score,"verified":stamp,"stale":False,"delta":round(score-old["score"],1) if "score" in old else None}
 data["checked"]=stamp
-data["history"]=[h for h in data["history"] if h["day"]!=day]+[{"day":day,"scores":scores}]
+merged={}
+for h in data["history"]:
+    if h["day"]==day:
+        merged.update(h["scores"])
+merged.update(scores)
+data["history"]=[h for h in data["history"] if h["day"]!=day]+[{"day":day,"scores":merged}]
+data["coverage"]=len(scores)
+data["history"].sort(key=lambda h:h["day"])
 path.write_text(json.dumps(data,ensure_ascii=False,indent=2))
 

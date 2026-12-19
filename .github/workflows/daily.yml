@@ -3,12 +3,7 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '15 2 * * *'
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/daily.yml'
-      - 'index.html'
-      - 'scripts/update.py'
+    - cron: '0 5 * * *'
 permissions:
   contents: write
   pages: write
@@ -20,13 +15,34 @@ jobs:
   update:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    outputs:
+      coverage: ${{ steps.health.outputs.coverage }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: python scripts/update.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ratings-before-${{ github.run_id }}-${{ github.run_attempt }}
+          path: data.json
+          retention-days: 30
+          if-no-files-found: error
+      - run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Refresh ratings
+        env:
+          CRON: ${{ github.event.schedule }}
+        run: |
+          if [[ "$CRON" == '0 5 * * *' ]]; then
+            python scripts/update.py --retry
+          else
+            python scripts/update.py
+          fi
+      - id: health
+        run: echo "coverage=$(python -c 'import json; print(json.load(open("data.json"))["coverage"])')" >> "$GITHUB_OUTPUT"
       - name: Save rating history
         run: |
           git config user.name "github-actions[bot]"
@@ -55,3 +71,18 @@ jobs:
       - name: Deploy website
         id: deployment
         uses: actions/deploy-pages@v4
+  alert:
+    needs: [update, deploy]
+    if: always() && github.ref == 'refs/heads/main' && (needs.update.result != 'success' || needs.deploy.result != 'success' || needs.update.outputs.coverage != '16')
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const run = context.runId
+            const url = context.serverUrl + '/' + process.env.GITHUB_REPOSITORY + '/actions/runs/' + run
+            await github.rest.issues.create({...context.repo, title: 'Rating update needs review #' + run,
+              body: '@' + context.repo.owner + ' Check missing ratings or a failed job. ' + url})
+            core.setFailed('Review update coverage and deployment')

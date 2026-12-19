@@ -1,0 +1,34 @@
+name: Rating watchdog
+on:
+  schedule:
+    - cron: '15 6 * * *'
+  workflow_dispatch:
+permissions:
+  actions: read
+  issues: write
+jobs:
+  monitor:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const day = new Date(Date.now()+7*3600000).toISOString().slice(0,10)
+            const problems = []
+            try {
+              const {data} = await github.rest.actions.listWorkflowRuns({
+                ...context.repo, workflow_id:'daily.yml', branch:'main', event:'schedule',
+                created: '>='+day+'T02:15:00Z', per_page:100
+              })
+              const retry = Date.parse(day+'T05:00:00Z')
+              for (const [name, morning] of [['09:15',true],['12:00',false]]) {
+                const run = data.workflow_runs.find(r => (Date.parse(r.created_at)<retry) === morning)
+                if (run?.conclusion !== 'success') problems.push(name+' Bangkok '+(run?.conclusion || 'missing or incomplete'))
+              }
+            } catch (err) { problems.push('Cannot inspect daily workflow') }
+            if (problems.length) {
+              await github.rest.issues.create({...context.repo,title:'Rating watchdog '+day,
+                body:'@'+context.repo.owner+' '+problems.join(', ')})
+              core.setFailed(problems.join(', '))
+            }

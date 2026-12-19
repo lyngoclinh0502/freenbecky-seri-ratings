@@ -1,0 +1,32 @@
+name: Rating Acceptance Test
+on:
+  push:
+    branches: [v1.4-staging]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - run: python scripts/acceptance.py
+      - run: node scripts/workflows.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staging-preview
+          path: evidence/
+      - if: github.event_name == 'workflow_dispatch'
+        run: python scripts/update.py --audit
+      - if: always()
+        run: git diff --exit-code -- data.json

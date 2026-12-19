@@ -160,12 +160,11 @@ def scoped(key, source, meta):
     )
     text = " ".join(html.unescape(re.sub("<[^>]*>", " ", box)) for box in boxes)
     value = extract(key, URLS[key], html.unescape(title[1]), text, meta)
-    if (
-        value is None
-        and not boxes
-        and not re.search(r"<script\b", source, re.IGNORECASE)
-    ):
-        raise Failure("structure")
+    if value is None:
+        if not boxes:
+            raise Failure("structure")
+        if not re.search(r"<script\b", source, re.IGNORECASE):
+            raise Failure("extraction")
     return value
 
 
@@ -198,8 +197,8 @@ def web(key, raw, browser, meta=None):
         r.abort()
 
     try:
-        page.route("**/*", route)
-        page.route_web_socket("**/*", lambda ws: ws.close())
+        page.context.route("**/*", route)
+        page.context.route_web_socket("**/*", lambda ws: ws.close())
         page.goto(url, timeout=15000)
         page.wait_for_timeout(1500)
         if page.url != url:
@@ -235,6 +234,7 @@ def collect(keys, data, report):
         dataset = {}
         imdb_error = None
         rows = None
+        paused = set()
         for key in sorted(keys):
             official = key.startswith("IMDb/")
             rec = report[key] = {
@@ -265,6 +265,8 @@ def collect(keys, data, report):
                     value, rec["votes"] = rows[tid]
                     rec["identity"] = True
                 else:
+                    if key.split("/")[0] in paused:
+                        raise Failure("rate_limit")
                     time.sleep(2)
                     raw = download(URLS[key], rec, deadline)
                     value, rec["method"] = web(key, raw, launch, rec)
@@ -292,6 +294,8 @@ def collect(keys, data, report):
                 results[key] = (value, datetime.now(UTC).isoformat())
             except Failure as e:
                 rec["error"] = str(e)
+                if str(e) == "rate_limit":
+                    paused.add(key.split("/")[0])
             except BrowserError:
                 rec["error"] = "browser"
             except Exception:  # noqa: BLE001 - isolate malformed external responses
@@ -356,6 +360,9 @@ def validate(data):
             type(delta) not in (float, int) or not -9 <= delta <= 9
         ):
             raise ValueError("invalid delta")
+        for field in ("downloaded", "datasetModified"):
+            if item.get(field) is not None:
+                timestamp(item[field])
         if "review" in item:
             timestamp(item["review"]["at"])
             if not re.fullmatch("[0-9a-f]{64}", item["review"]["digest"]):
@@ -373,7 +380,9 @@ def validate(data):
             or not 1 <= item["score"] <= 10
         ):
             raise ValueError("invalid saved rating")
-    if type(data["coverage"]) != int or not 0 <= data["coverage"] <= 16:
+    if type(data["coverage"]) != int or data["coverage"] != sum(
+        not i["stale"] for i in data["items"].values()
+    ):
         raise ValueError("invalid coverage")
 
 
@@ -482,6 +491,11 @@ def run(args, path):
     if summary["before"] != summary["after"]:
         raise ValueError("concurrent change")
     if args.audit:
+        if summary["run"]:
+            summary["link"] = (
+                "https://github.com/lyngoclinh0502/freenbecky-seri-ratings/actions/runs/"
+                + summary["run"]
+            )
         out = Path("evidence")
         out.mkdir(exist_ok=True)
         (out / "live.json").write_text(json.dumps(summary, indent=2))

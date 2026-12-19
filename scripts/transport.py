@@ -27,7 +27,7 @@ def delay(value):
     if value is None:
         return 0
     if value.isdigit():
-        return int(value[:8])
+        return int(value) if len(value) <= 8 else float("inf")
     try:
         return max(
             0, (parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds()

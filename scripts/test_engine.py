@@ -166,9 +166,11 @@ class Sources(unittest.TestCase):
                     u.load(path)
             u.save(path, self.data)
             self.assertEqual(u.load(path), self.data)
-            with patch("pathlib.Path.read_bytes", side_effect=PermissionError):
-                with self.assertRaises(PermissionError):
-                    u.load(path)
+            with (
+                patch("pathlib.Path.read_bytes", side_effect=PermissionError),
+                self.assertRaises(PermissionError),
+            ):
+                u.load(path)
             state = copy.deepcopy(self.data)
             state["items"][KEY]["verified"] = "yesterday"
             with self.assertRaises(ValueError):
@@ -192,3 +194,32 @@ class Sources(unittest.TestCase):
             )
         self.assertEqual(len(self.data["history"]), len(before) + 1)
         self.assertNotIn(KEY, u.targets(self.data, day, True))
+
+    def test_backup_and_restore_on_copy(self):
+        from argparse import Namespace
+        from contextlib import chdir
+
+        with tempfile.TemporaryDirectory() as folder, chdir(folder):
+            file = Path("data.json")
+            u.save(file, self.data)
+            original = file.read_bytes()
+
+            def outage(keys, data, report):
+                report.update({key: {"error": "network"} for key in keys})
+                return {}
+
+            with (
+                patch("update.collect", side_effect=outage),
+                patch("update.datetime", wraps=datetime) as clock,
+            ):
+                clock.now.return_value = datetime.fromisoformat(
+                    self.data["checked"]
+                ) + timedelta(days=1)
+                u.run(Namespace(rollback=None, retry=False, audit=False), file)
+            (backup,) = Path("backups").glob("*.json")
+            self.assertEqual(backup.read_bytes(), original)
+            self.assertEqual(u.load(file)["coverage"], 0)
+            u.run(Namespace(rollback=backup), file)
+            restored = u.load(file)
+            self.assertEqual(restored["history"], self.data["history"])
+            self.assertTrue(all(x["stale"] for x in restored["items"].values()))

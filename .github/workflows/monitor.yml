@@ -3,32 +3,26 @@ on:
   schedule:
     - cron: '15 6 * * *'
   workflow_dispatch:
-permissions:
-  actions: read
-  issues: write
+permissions: {}
+concurrency:
+  group: rating-watchdog-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   monitor:
+    concurrency: rating-incident-main
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+      issues: write
     steps:
-      - uses: actions/github-script@v7
+      - uses: actions/checkout@v6
         with:
-          script: |
-            const day = new Date(Date.now()+7*3600000).toISOString().slice(0,10)
-            const problems = []
-            try {
-              const {data} = await github.rest.actions.listWorkflowRuns({
-                ...context.repo, workflow_id:'daily.yml', branch:'main', event:'schedule',
-                created: '>='+day+'T02:15:00Z', per_page:100
-              })
-              const retry = Date.parse(day+'T05:00:00Z')
-              for (const [name, morning] of [['09:15',true],['12:00',false]]) {
-                const run = data.workflow_runs.find(r => (Date.parse(r.created_at)<retry) === morning)
-                if (run?.conclusion !== 'success') problems.push(name+' Bangkok '+(run?.conclusion || 'missing or incomplete'))
-              }
-            } catch (err) { problems.push('Cannot inspect daily workflow') }
-            if (problems.length) {
-              await github.rest.issues.create({...context.repo,title:'Rating watchdog '+day,
-                body:'@'+context.repo.owner+' '+problems.join(', ')})
-              core.setFailed(problems.join(', '))
-            }
+          persist-credentials: false
+          ref: main
+      - uses: actions/github-script@v8
+        with:
+          script: await require('./scripts/health.cjs').check({github,context,core},true)

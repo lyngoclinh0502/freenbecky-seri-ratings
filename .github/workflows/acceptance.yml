@@ -24,6 +24,8 @@ jobs:
           python-version: '3.12'
       - run: |
           mkdir -p evidence
+          echo 'issues_enabled=${{ github.event.repository.has_issues }}' > evidence/repository.txt
+          echo "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> evidence/repository.txt
           sha256sum data.json > evidence/before.txt
           python -m pip install -r requirements.txt
       - name: Prepare optional browser

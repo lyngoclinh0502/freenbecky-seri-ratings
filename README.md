@@ -20,6 +20,14 @@ Acceptance writes a standalone snapshot and screenshots to `evidence/`. The audi
 
 IMDb uses the official non-commercial title.ratings.tsv.gz dataset. The four tconst keys were checked against title.basics.tsv.gz on 2026-12-19. They identify Gap (2022), The Loyal Pin (2024), 4 Elements: The Air (2026) and Uranus 2324 (2024), in board order. Recheck this mapping before adding titles. Follow IMDb dataset terms and attribution requirements.
 
+### Audit isolation
+
+Each platform has one serial queue and up to 150 seconds of active time, including its own waits. Queues run concurrently. All eligible first reads finish before any second attempt. Time spent waiting for other platforms between passes is excluded. The 480-second overall limit leaves a margin before the workflow's 600-second cutoff.
+
+A web URL gets up to 20 seconds per attempt and 45 seconds in total. The one official dataset shared by the pending IMDb IDs gets 40 seconds per attempt and 105 seconds in total. The Linux supervisor bounds DNS, HTTP, parsing and browser work together. There are at most three attempts, separated by a two-second minimum per host, backoff, jitter and any Retry-After. A requested wait over 30 seconds stops that platform for the run. A denial or challenge is never retried for that URL.
+
+After three consecutive network or retryable server errors on one platform, pause that queue for 30 seconds. Use the next eligible read as the probe. A further network or server error stops the platform until a fresh run. Inspect each entry's `attempts`, `trace`, `error` and `stop` in `live.json`. An untouched URL has zero attempts and a reason for the stop. The four IMDb rows share the same physical trace. An audit with any missing or pending rating must fail. Only a full update or targeted retry can persist verified results. The audit is read-only.
+
 ### Operations after production approval
 
 Scheduled workflows run on the default branch. Daily uses 02:15 UTC and retry uses 05:00 UTC (09:15 and 12:00 Bangkok). Retry skips entries already verified today unless marked stale. A single shared download supplies pending IMDb IDs. Daily keeps one sample per Bangkok day per title. A new verified reading for the same day replaces that day's value. Earlier days are retained. Failures keep scores and timestamps and remove deltas. GitHub may delay schedules.

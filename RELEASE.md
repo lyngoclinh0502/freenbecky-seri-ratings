@@ -8,10 +8,17 @@
 - [ ] Mở Rating Acceptance Test cho đúng commit staging. Bước Verify official Action releases phải đối chiếu thành công tag với SHA và runtime của cả sáu Action. Kiểm tra cả Annotations và phần Set up job để tìm cảnh báo ngừng hỗ trợ, kể cả khi job thành công.
 - [ ] Đối chiếu hai run độc lập có Live Audit thành công sau khi sửa engine. Tải artifact live-audit, kiểm tra ID, thời gian Bangkok, 16 URL, nguồn, HTTP, identity, votes, rating, lỗi, SHA-256 trước và sau. Job skipped hoặc kết quả mô phỏng không đáp ứng điều kiện này.
 - [ ] Xem log Acceptance Test, tải staging-preview. `chromium.json` và `webkit.json` của bản mới phải ghi đúng engine, phiên bản, ba chiều rộng 1440/390/320 và 24 ảnh riêng cho mỗi engine. Kiểm tra ảnh và kết quả unit test. Clipboard và Share được mô phỏng.
-- [ ] Kiểm tra [Issue TEST](https://github.com/lyngoclinh0502/freenbecky-seri-ratings/issues?q=is%3Aissue+in%3Atitle+%22Admin+notification%22). Yêu cầu duy nhất đã gửi qua workflow tạm tại `6bd2e92`. Không tạo thêm Issue và không chạy lại workflow này. Xác nhận tài khoản chủ repo đã nhận mention ở GitHub Notifications hoặc email, sau đó đóng bằng **Close as completed**. Nếu không thấy Issue, kiểm tra log One-time admin notification test trước khi kết luận. Bài thử này chỉ kiểm tra kênh chuyển thông báo, không gây lỗi production.
+- [x] **Admin Notification Test PASS** theo xác nhận của chủ dự án. [Run 50501561677](https://github.com/lyngoclinh0502/freenbecky-seri-ratings/actions/runs/50501561677) đã mở [Issue TEST duy nhất #1](https://github.com/lyngoclinh0502/freenbecky-seri-ratings/issues/1). Chủ dự án đã nhận mention tại GitHub Notifications. Nếu Issue còn mở, chọn **Close as completed**. Không tạo thêm hoặc chạy lại workflow thử. Luồng sự cố và phục hồi tự động được kiểm thử riêng bằng mô phỏng.
+- [x] Chủ dự án đã xác nhận DNS check successful và bật Enforce HTTPS cho freenbeckysupport.com. Vẫn cần đối chiếu bản đang phục vụ khi duyệt.
 - [ ] Xác nhận quyền thu thập và đăng lại công khai cho cả bốn nguồn theo bảng dưới. Nếu thiếu căn cứ, dừng lại và xin quyết định của chủ dự án.
 - [ ] Xác nhận lưu backup ít nhất 30 ngày, quyền ghi snapshot trên main, Issues, OIDC và Pages. Kiểm tra Pages phục vụ đúng tên miền, đường dẫn /rating/ và nội dung gốc. Quy trình hiện có tạo redirect ở gốc. Dừng nếu có nội dung khác cần bảo toàn.
 - [ ] Có phê duyệt rõ ràng của chủ dự án trước khi merge hoặc deploy.
+
+## Đọc kết quả Live Audit
+
+[Run 50502273542](https://github.com/lyngoclinh0502/freenbecky-seri-ratings/actions/runs/50502273542/job/155828091800) trên `3a1cb27` đạt kiểm tra SHA và Acceptance nhưng Live Audit **FAIL 0/16** theo đối chiếu độc lập. Ba mục BLGLFlix lỗi mạng, 13 mục hết thời gian. Không dùng run này để nghiệm thu engine mới.
+
+Kiểm tra riêng hai run sau sửa. Trong `live.json`, đối chiếu `commit`, `run`, `before`, `after`, thời điểm và đủ 16 kết quả. Bốn ID IMDb dùng chung một lần đọc tệp cho mỗi lượt. Kiểm tra `trace` theo lượt, giới hạn, thời gian sử dụng, loại lỗi và lần thăm dò. Nếu lỗi mạng liên tiếp, chỉ nền tảng đó được tạm ngắt. Mục chưa gọi do ngắt có `attempts=0` và vẫn phải tính FAIL. Nếu một nền tảng bị lỗi, đối chiếu ba nền tảng còn lại để phát hiện lỗi hết thời gian dây chuyền. Không coi việc cô lập lỗi thành công là thay thế cho 16/16.
 
 ## Xác minh điểm và thời gian
 

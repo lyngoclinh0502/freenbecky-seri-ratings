@@ -113,6 +113,45 @@ class Scheduling(unittest.TestCase):
             else:
                 self.assertIn("values", result)
 
+    def test_hung_blglflix_does_not_starve_imdb_retry(self):
+        # Only the test worker hangs. Use real subprocess deadlines and no HTTP.
+        calls = []
+        finished = []
+
+        def read(name, seconds):
+            calls.append(name)
+            if name.startswith("BLGLFlix/"):
+                result = s.isolated_attempt(name, min(0.25, seconds))
+            elif name == "IMDb" and calls.count(name) == 1:
+                result = {"error": "network"}
+            else:
+                result = {"values": {}}
+            finished.append(name)
+            return result
+
+        with tempfile.TemporaryDirectory() as folder:
+            worker = Path(folder) / "read_source.py"
+            worker.write_text("import time\ntime.sleep(30)\n")
+            # Only compress the scheduler's gaps, never the subprocess clock.
+            with (
+                patch.object(s, "__file__", str(worker)),
+                patch.object(s, "time", wraps=time) as clock,
+            ):
+                clock.sleep.side_effect = lambda seconds: None
+                result = s.schedule(READS, read)
+        self.assertCountEqual(calls[:13], READS)
+        self.assertCountEqual(finished[:13], READS)
+        self.assertEqual(calls[13:], ["IMDb"])
+        self.assertEqual([v["limit"] for v in result["IMDb"]["trace"]], [40, 40])
+        for name, row in result.items():
+            if name.startswith("BLGLFlix/"):
+                self.assertEqual(row["attempts"], 1)
+                self.assertEqual(row["detail"], "wall_timeout")
+                self.assertEqual(row["stop"], "circuit_open")
+            else:
+                self.assertIn("values", row)
+                self.assertNotIn("stop", row)
+
     def test_stuck_worker_is_terminated(self):
         with tempfile.TemporaryDirectory() as folder:
             worker = Path(folder) / "read_source.py"

@@ -4,6 +4,7 @@ on:
   schedule:
     - cron: '15 2 * * *'
   push:
+    branches: [main]
     paths:
       - '.github/workflows/daily.yml'
       - 'index.html'
@@ -17,6 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   update:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -43,6 +45,7 @@ jobs:
         with:
           path: _site
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: update
     runs-on: ubuntu-latest
     environment:

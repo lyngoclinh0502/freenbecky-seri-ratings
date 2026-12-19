@@ -9,20 +9,21 @@ concurrency:
   cancel-in-progress: false
 jobs:
   monitor:
+    name: Check rating runs and Pages
     concurrency: rating-incident-main
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read
-      deployments: read
-      issues: write
+      actions: read # Inspect scheduled runs
+      deployments: read # Inspect Pages status
+      issues: write # Maintain a single incident
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: main
-      - uses: actions/github-script@v8
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
           script: await require('./scripts/health.cjs').check({github,context,core},true)

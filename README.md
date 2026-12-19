@@ -3,13 +3,15 @@ FreenBecky Rating Board — Daily rating tracker
 
 ## 1.4 staging
 
-Use Python 3.12, Node 20+ and Chromium. From the repository root run
+CI uses CPython 3.12 on Linux x86_64. The hashed wheels in requirements.txt target that platform. Use Node 24 and Playwright. From the repository root run
 
 ```sh
-python -m pip install -r requirements.txt
-python -m playwright install --with-deps chromium
+python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
+python -m pip check
+python -m playwright install --with-deps chromium webkit
 python -m unittest discover -s scripts -v
 python scripts/acceptance.py
+ENGINE=webkit python scripts/acceptance.py
 node scripts/workflows.cjs
 python scripts/update.py --audit
 ```
@@ -34,4 +36,4 @@ python /absolute/path/to/scripts/update.py --rollback /absolute/path/to/backup.j
 
 Review the diff before accepting it. This restores the backed-up board, marks restored rows stale and keeps verified history from both files, preferring current history for overlapping keys. If the current file is unreadable, retain it for investigation and recover a valid copy from Git before reconciling. No rollback command pushes or deploys.
 
-See [release and rollback checklist](RELEASE.md). Staging pushes start a separate read-only live job. The browser test runs independently.
+See [release and rollback checklist](RELEASE.md). Staging pushes start a separate read-only live job. The browser test and live audit run independently after the Action pins pass verification.

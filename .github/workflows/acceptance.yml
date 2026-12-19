@@ -11,23 +11,66 @@ concurrency:
   group: rating-acceptance-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  pins:
+    name: Verify official Action releases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Check immutable versions before loading Actions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for workflow in acceptance daily monitor probe rating-test-3; do
+            gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/$workflow.yml?ref=$GITHUB_SHA" \
+              -H 'Accept: application/vnd.github.raw+json' >> workflows.txt
+          done
+          python3 - <<'PY'
+          import re, subprocess
+          from pathlib import Path
+          def api(path, *args):
+              return subprocess.check_output(["gh", "api", "repos/actions/"+path, *args], text=True).strip()
+          pins=set()
+          for line in Path("workflows.txt").read_text().splitlines():
+              if not re.match(r"^\s*(?:-\s+)?uses:",line):
+                  continue
+              ref=re.fullmatch(r"\s*(?:-\s+)?uses: actions/([a-z-]+)@([a-f0-9]{40}) # (v\d+\.\d+\.\d+)",line)
+              if not ref:
+                  raise SystemExit("Unpinned or unexpected action")
+              pins.add(ref.groups())
+          if len(pins)!=6:
+              raise SystemExit("Unexpected dependency set")
+          for action, sha, version in sorted(pins):
+              if api(f"{action}/commits/{version}", "--jq", ".sha")!=sha:
+                  raise SystemExit(f"{action}: release mismatch")
+              meta=api(f"{action}/contents/action.yml?ref={sha}", "-H", "Accept: application/vnd.github.raw+json")
+              runtime=re.search(r"""(?m)^\s*using:\s*["']?(node\d+|composite)\b""",meta)
+              if not runtime or runtime[1] not in {"node24","composite"}:
+                  raise SystemExit(f"{action}: review runner runtime")
+              print(action, version, sha, runtime[1], flush=True)
+          PY
   live:
+    name: Live Audit
+    needs: pins
     if: github.ref == 'refs/heads/v1.4-staging' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: '3.12'
-      - run: |
+      - env:
+          ISSUES_ENABLED: ${{ github.event.repository.has_issues }}
+        run: |
           mkdir -p evidence
-          echo 'issues_enabled=${{ github.event.repository.has_issues }}' > evidence/repository.txt
+          echo "issues_enabled=$ISSUES_ENABLED" > evidence/repository.txt
           echo "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> evidence/repository.txt
           sha256sum data.json > evidence/before.txt
-          python -m pip install -r requirements.txt
+          python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
       - name: Prepare optional browser
         continue-on-error: true
         timeout-minutes: 4
@@ -39,7 +82,7 @@ jobs:
           sha256sum data.json > evidence/after.txt
           cmp evidence/before.txt evidence/after.txt
           git diff --exit-code -- data.json
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: live-audit-${{ github.run_id }}-${{ github.run_attempt }}
@@ -47,17 +90,20 @@ jobs:
           path: evidence/
           if-no-files-found: error
   acceptance:
+    name: Acceptance Test
+    needs: pins
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: '3.12'
       - run: |
-          python -m pip install -r requirements.txt
+          python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
+          python -m pip check
           python -m unittest discover -s scripts -v
           node scripts/workflows.cjs
           python -m playwright install --with-deps chromium
@@ -68,7 +114,7 @@ jobs:
           ENGINE=webkit python scripts/acceptance.py
       - if: always()
         run: git diff --exit-code -- data.json
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: staging-preview-${{ github.run_id }}

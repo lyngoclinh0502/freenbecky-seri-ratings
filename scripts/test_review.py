@@ -14,23 +14,52 @@ from test_engine import KEY, URL, doc
 SNAPSHOT = Path("data.json")
 
 
-def simulate(stamp, candidate):
+def simulate(stamp, candidate, mode):
+    if SNAPSHOT.resolve() == Path(__file__).resolve().parents[1] / "data.json":
+        raise RuntimeError("Simulation requires a disposable copy outside the checkout")
     now = datetime.fromisoformat(stamp)
+    # Exercise the full CLI in the morning, then the real --retry selector.
+    # Use existing scores for the 15 unaffected titles in this isolated copy.
+    items = u.load(SNAPSHOT)["items"]
+    original_web = u.web
+
+    def read_web(key, raw, launch, report):
+        if key == KEY:
+            return original_web(key, raw, launch, report)
+        return items[key]["score"], "HTTP"
+
+    def download(url, meta, deadline):
+        meta["downloaded"] = now.isoformat()
+        if url == URL and candidate == "offline":
+            raise u.Failure("network")
+        return doc(candidate).encode() if url == URL else b""
+
+    argv = ["update.py"] if mode == "daily" else ["update.py", "--retry"]
     with (
         patch("update.datetime", wraps=datetime) as clock,
         patch("update.time.sleep"),
-        patch("update.download") as get,
-        patch.object(sys, "argv", ["update.py", "--retry"]),
+        patch("update.download", side_effect=download) as get,
+        patch("update.web", side_effect=read_web),
+        patch(
+            "update.imdb",
+            return_value={tid: (items["IMDb/" + tid]["score"], 1) for tid in u.IDS},
+        ),
+        patch.object(sys, "argv", argv),
     ):
         clock.now.side_effect = lambda tz: now.astimezone(tz)
-        if candidate == "offline":
-            get.side_effect = u.Failure("network")
-        else:
-            get.return_value = doc(candidate).encode()
         u.main()
-        get.assert_called_once()
-        if get.call_args.args[0] != URL:
-            raise AssertionError("Retry requested an unrelated source")
+        if mode == "daily":
+            expected = {
+                url for k, url in u.URLS.items() if not k.startswith("IMDb/")
+            } | {u.DATASET}
+            if sorted(call.args[0] for call in get.call_args_list) != sorted(expected):
+                raise AssertionError(
+                    "Full refresh must check all titles and share the IMDb download"
+                )
+        else:
+            get.assert_called_once()
+            if get.call_args.args[0] != URL:
+                raise AssertionError("Retry requested an unrelated source")
 
 
 class Review(unittest.TestCase):
@@ -40,16 +69,12 @@ class Review(unittest.TestCase):
             u.BKK
         ) + timedelta(days=1)
         self.day = self.date.date().isoformat()
-        # Isolate the pending title. All other titles succeeded on the same day.
-        for item in self.data["items"].values():
-            item.update(verified=self.day + "T09:15:00+07:00", stale=False)
-        self.data.update(checked=self.day + "T09:15:00+07:00", coverage=16)
-        self.data["items"][KEY].update(
-            score=9.2,
-            stale=True,
-            verified=self.data["history"][-1]["day"] + "T09:15:00+07:00",
+        self.data["items"][KEY].update(score=9.2, stale=False)
+        self.data["items"][KEY].pop("review", None)
+        self.data["coverage"] = sum(
+            not row["stale"] for row in self.data["items"].values()
         )
-        self.data["coverage"] = 15
+        self.mode = "daily"
         self.before = self.data["items"][KEY].copy()
 
     def read_again(self, time, score="7.7"):
@@ -63,6 +88,7 @@ class Review(unittest.TestCase):
                     str(Path(__file__).resolve()),
                     self.day + "T" + time + "+07:00",
                     score,
+                    self.mode,
                 ],
                 cwd=folder,
                 check=True,
@@ -70,6 +96,7 @@ class Review(unittest.TestCase):
                 text=True,
                 timeout=20,
             )
+            self.mode = "retry"
             self.data = u.load(path)
             return self.data["items"][KEY]
 
@@ -79,14 +106,18 @@ class Review(unittest.TestCase):
         self.assertEqual(row["score"], 9.2)
         self.assertEqual(row["verified"], self.before["verified"])
         self.assertIsNone(row["delta"])
-        self.assertNotEqual(self.data["history"][-1]["day"], self.day)
+        self.assertEqual(self.data["history"][-1]["day"], self.day)
+        self.assertEqual(len(self.data["history"][-1]["scores"]), 15)
+        self.assertNotIn(KEY, self.data["history"][-1]["scores"])
+        self.assertEqual(self.data["coverage"], 15)
         self.assertEqual(u.targets(self.data, self.day, True), {KEY})
         recovered = self.read_again("12:00:00")
         self.assertNotIn("review", recovered)
         self.assertEqual(recovered["score"], 7.7)
-        self.assertEqual(
-            self.data["history"][-1], {"day": self.day, "scores": {KEY: 7.7}}
-        )
+        self.assertEqual(self.data["history"][-1]["scores"][KEY], 7.7)
+        self.assertEqual(self.data["coverage"], 16)
+        self.assertEqual(len(self.data["history"][-1]["scores"]), 16)
+        self.assertEqual(self.data["history"][:-1], u.load(SNAPSHOT)["history"])
         self.assertFalse(u.targets(self.data, self.day, True))
 
     def test_boundary_does_not_slide(self):

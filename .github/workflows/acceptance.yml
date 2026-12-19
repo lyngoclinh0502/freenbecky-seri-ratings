@@ -1,4 +1,5 @@
 name: Rating Acceptance Test
+run-name: Rating acceptance ${{ github.ref_name }} • ${{ github.run_number }}
 on:
   push:
     branches: [v1.4-staging]
@@ -6,27 +7,69 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: rating-acceptance-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  acceptance:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+  live:
+    if: github.ref == 'refs/heads/v1.4-staging' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: |
-          python -m pip install playwright
-          python -m playwright install --with-deps chromium
-      - run: python scripts/acceptance.py
-      - run: node scripts/workflows.cjs
-      - uses: actions/upload-artifact@v4
+          mkdir -p evidence
+          sha256sum data.json > evidence/before.txt
+          python -m pip install -r requirements.txt
+      - name: Prepare optional browser
+        continue-on-error: true
+        timeout-minutes: 4
+        run: python -m playwright install --with-deps chromium
+      - name: Read-only Live Audit
+        run: timeout 600 python scripts/update.py --audit
+      - if: always()
+        run: |
+          sha256sum data.json > evidence/after.txt
+          cmp evidence/before.txt evidence/after.txt
+          git diff --exit-code -- data.json
+      - uses: actions/upload-artifact@v6
+        if: always()
         with:
-          name: staging-preview
+          name: live-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
           path: evidence/
-      - if: github.event_name == 'workflow_dispatch'
-        run: python scripts/update.py --audit
+          if-no-files-found: error
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s scripts -v
+          node scripts/workflows.cjs
+          python -m playwright install --with-deps chromium
+          python scripts/acceptance.py
+      - name: Check WebKit
+        run: |
+          python -m playwright install --with-deps webkit
+          ENGINE=webkit python scripts/acceptance.py
       - if: always()
         run: git diff --exit-code -- data.json
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: staging-preview-${{ github.run_id }}
+          path: evidence/
+          retention-days: 14
+          if-no-files-found: error

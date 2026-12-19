@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import json
+import os
 import shutil
 import threading
 import unittest
@@ -91,9 +92,14 @@ class Acceptance(unittest.TestCase):
         self.addCleanup(server.shutdown)
         base = f"http://127.0.0.1:{server.server_port}"
         with sync_playwright() as p:
-            browser = p.chromium.launch(executable_path=shutil.which("chromium"))
+            engine = os.getenv("ENGINE", "chromium")
+            browser = getattr(p, engine).launch(
+                executable_path=shutil.which("chromium")
+                if engine == "chromium"
+                else None
+            )
             # Exercise the dynamic fallback with an isolated, in-memory DOM.
-            raw = f'<title>{TITLE}</title><body><script>document.body.textContent="{TEXT}"</script>'
+            raw = f'<title>{TITLE}</title><link rel="canonical" href="{URL}"><body><div itempropx="aggregateRating"></div><script>document.querySelector("div").textContent="{TEXT}"</script>'
             self.assertEqual(u.web(KEY, raw.encode(), browser), (7.7, "Playwright"))
             for w, h in [(1440, 900), (390, 844), (320, 640)]:
                 with self.subTest(width=w):
@@ -101,10 +107,26 @@ class Acceptance(unittest.TestCase):
                     errors = []
                     page.on("pageerror", lambda e, sink=errors: sink.append(str(e)))
                     page.set_default_timeout(5000)
+                    page.add_init_script("""(() => {
+                        Object.defineProperty(navigator,'clipboard',{value:{writeText:async s=>window.copied=s}});
+                        Object.defineProperty(navigator,'share',{value:async o=>window.shared=o.url});
+                    })()""")
+                    page.clock.set_fixed_time(datetime.fromisoformat(DATA["checked"]))
                     page.goto(base + "/evidence/staging.html")
                     page.locator(".rating").first.wait_for()
                     page.goto(base + "/")
                     page.locator(".rating").first.wait_for()
+
+                    def snapshot(name, page=page, w=w):
+                        self.assertTrue(
+                            page.evaluate(
+                                "document.documentElement.scrollWidth<=innerWidth"
+                            )
+                        )
+                        page.screenshot(
+                            path=OUT / f"{engine}-{name}-{w}.png", full_page=True
+                        )
+
                     self.assertEqual(
                         set(
                             page.locator(".rating").evaluate_all(
@@ -114,47 +136,83 @@ class Acceptance(unittest.TestCase):
                         set(u.URLS.values()),
                     )
                     self.assertEqual(page.locator(".rating").count(), 16)
+                    page.click("#copy")
                     self.assertTrue(
-                        page.evaluate(
-                            "document.documentElement.scrollWidth<=innerWidth"
+                        all(
+                            url in page.evaluate("window.copied")
+                            for url in u.URLS.values()
                         )
                     )
-                    page.screenshot(path=OUT / f"board-{w}.png", full_page=True)
+                    page.click("#share")
+                    self.assertEqual(page.evaluate("window.shared"), page.url)
+                    page.evaluate("""()=>{window.original=JSON.stringify(data);
+                        window.resetBoard=()=>{data=JSON.parse(original);
+                        for(const x of Object.values(data.items)){x.stale=false;x.verified=data.checked}
+                        render()};resetBoard()}""")
+                    snapshot("normal")
+                    self.assertEqual(page.locator(".stale").count(), 0)
                     page.click("#historyBtn")
                     page.select_option("#period", "All")
                     self.assertGreater(page.locator("#chart circle").count(), 0)
+                    page.select_option("#titleFilter", "The Air")
                     page.select_option("#platformFilter", "IMDb")
                     self.assertEqual(page.locator("#overview p").count(), 1)
-                    self.assertTrue(
-                        page.evaluate(
-                            "document.documentElement.scrollWidth<=innerWidth"
-                        )
-                    )
-                    page.screenshot(path=OUT / f"history-{w}.png", full_page=True)
+                    snapshot("history")
+                    page.evaluate("""()=>{data.history=[0,1,8,31,91].reverse().map(n=>({
+                      day:bangkokDay(Date.now()-n*86400000),scores:JSON.parse(original).history.at(-1).scores
+                    }));history()}""")
+                    for period, amount in [
+                        ("7D", 2),
+                        ("30D", 3),
+                        ("90D", 4),
+                        ("All", 5),
+                    ]:
+                        page.select_option("#period", period)
+                        self.assertEqual(page.locator("#chart circle").count(), amount)
+                    snapshot("multiday-simulation")
                     page.click("#boardBtn")
-                    page.evaluate("""() => {
-                      const rows=items.slice(0,3).map(i=>data.items[i.key])
-                      rows.forEach(x=>{x.stale=false})
-                      rows[0].stale=true;rows[0].delta=1;render()
-                    }""")
                     card = page.locator("#board section").first
-                    self.assertEqual(card.locator(".name-line .stale").count(), 1)
-                    self.assertEqual(
-                        card.locator(".rating").first.locator(".delta").count(), 0
-                    )
-                    page.evaluate("""() => {
-                      const rows=items.slice(0,3).map(i=>data.items[i.key])
-                      rows.forEach(x=>{x.stale=true;x.verified=rows[0].verified});render()
-                    }""")
-                    self.assertEqual(card.locator(".platform-line .stale").count(), 1)
-                    self.assertEqual(card.locator(".name-line .stale").count(), 0)
-                    page.evaluate("""() => {
-                      const x=data.items[items[0].key]
-                      x.verified=new Date(Date.parse(x.verified)-3600000).toISOString();render()
-                    }""")
+                    for n, label in [
+                        (1, "single"),
+                        (2, "partial"),
+                        (3, "platform"),
+                        (16, "all"),
+                        (0, "recovered"),
+                    ]:
+                        page.evaluate(
+                            """n=>{resetBoard();for(const i of items.slice(0,n)){
+                        const x=data.items[i.key];x.stale=true;x.delta=1}render()}""",
+                            n,
+                        )
+                        self.assertEqual(
+                            page.locator(".platform-line .stale").count(),
+                            4 if n == 16 else int(n == 3),
+                        )
+                        self.assertEqual(
+                            card.locator(".name-line .stale").count(), n if n < 3 else 0
+                        )
+                        self.assertEqual(page.locator(".delta").count(), 0)
+                        snapshot(label)
+                    page.evaluate("""()=>{for(const i of items.slice(0,3))data.items[i.key].stale=true;
+                        const x=data.items[items[0].key];x.verified=new Date(Date.parse(x.verified)-3600000).toISOString();render()}""")
                     self.assertEqual(card.locator(".name-line .stale").count(), 3)
                     self.assertEqual(
                         len(set(card.locator(".stale").all_text_contents())), 2
+                    )
+                    page.evaluate("""()=>{resetBoard();data.items[items[0].key]={verified:null,score:null,stale:true};
+                         data.items[items[1].key].delta=-0.1;render()}""")
+                    self.assertIn("Not verified", card.inner_text())
+                    self.assertEqual(card.locator(".delta").count(), 1)
+                    page.clock.set_fixed_time(
+                        datetime.fromisoformat(DATA["checked"]) + timedelta(days=4)
+                    )
+                    page.evaluate("()=>render()")
+                    self.assertEqual(page.locator(".delta").count(), 0)
+                    self.assertEqual(page.locator(".platform-line .stale").count(), 3)
+                    self.assertTrue(
+                        page.evaluate(
+                            """()=>{try{checkedSnapshot({checked:data.checked,items:{},history:[{day:'<img>',scores:{}}]});return false}catch{return true}}"""
+                        )
                     )
                     self.assertFalse(errors)
                     page.close()

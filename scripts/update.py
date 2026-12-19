@@ -1,21 +1,25 @@
 """Read-only sources. Run with --audit to leave the snapshot untouched."""
 
 import argparse
+import fcntl
 import gzip
+import hashlib
 import html
 import json
+import os
 import re
 import shutil
+import tempfile
 import time
-import urllib.request
-import zlib
+from contextlib import ExitStack
 from datetime import UTC, datetime
-from http.client import HTTPException
+from io import BytesIO
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
+from transport import BLOCK, UA, Failure, download
 
 groups = {
     "Sapphic Garden": (
@@ -57,34 +61,22 @@ URLS = {
     for slug in slugs
 }
 URLS.update({"IMDb/" + i: "https://www.imdb.com/title/" + i + "/" for i in IDS})
-BLOCK = r"just a moment|verify you are human|request is being verified|one moment, please|access denied|captcha challenge"
-UA = "FreenBeckyRatingBoard/1.4 (read-only daily rating check)"
-
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
-
-
-def download(url):
-    request = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.build_opener(NoRedirect).open(request, timeout=60) as r:
-        if r.status != 200 or r.url != url or r.headers.get("cf-mitigated"):
-            raise ValueError("restricted or unexpected response")
-        return r.read()
 
 
 def rating(value, votes):
     if not re.fullmatch(r"(?:[1-9]|10)(?:\.\d)?", value) or float(value) > 10:
-        raise ValueError("invalid score")
+        raise Failure("extraction")
     if not re.fullmatch(r"[1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+", votes):
-        raise ValueError("invalid vote count")
+        raise Failure("extraction")
     return float(value)
 
 
 def imdb(raw):
     scores = {}
-    rows = iter(gzip.decompress(raw).splitlines())
+    content = gzip.GzipFile(fileobj=BytesIO(raw)).read(128 * 1024**2 + 1)
+    if len(content) > 128 * 1024**2:
+        raise Failure("oversize")
+    rows = iter(content.splitlines())
     if next(rows) != b"tconst\taverageRating\tnumVotes":
         raise ValueError("unexpected dataset schema")
     wanted = {i.encode() for i in IDS}
@@ -93,13 +85,13 @@ def imdb(raw):
             tid, value, count = row.decode().split("\t")
             if tid in scores:
                 raise ValueError("duplicate ID")
-            scores[tid] = rating(value, count)
+            scores[tid] = rating(value, count), int(count)
     return scores
 
 
-def extract(key, url, title, body):
+def extract(key, url, title, body, meta=None):
     if url != URLS[key] or re.search(BLOCK, title + " " + body, re.IGNORECASE):
-        raise ValueError("wrong URL or access challenge")
+        raise Failure("identity" if url != URLS[key] else "access")
     site, slug = key.split("/")
     _, slugs, pattern = groups[site]
     index = slugs.index(slug)
@@ -113,105 +105,242 @@ def extract(key, url, title, body):
     if site == "MyDramaList":
         pattern = r"Ratings:\s*" + pattern
     if not re.search(identity, title.strip(), re.IGNORECASE):
-        raise ValueError("unexpected title")
+        raise Failure("identity")
+    if any(int(y) != year for y in re.findall(r"\b(20[0-2]\d)\b", title)):
+        raise Failure("identity")
+    if meta is not None:
+        meta["identity"] = True
     matches = set(
         re.findall(r"(?<![\w.,+-])" + pattern, " ".join(body.split()), re.IGNORECASE)
     )
     if len(matches) > 1:
-        raise ValueError("conflicting ratings")
-    return rating(*matches.pop()) if matches else None
+        raise Failure("conflict")
+    if not matches:
+        return None
+    score, votes = matches.pop()
+    value = rating(score, votes)
+    if meta is not None:
+        meta["votes"] = int(votes.replace(",", ""))
+    return value
 
 
-def web(key, raw, browser):
-    url = URLS[key]
-    source = raw.decode()
+def scoped(key, source, meta):
+    site = key.split("/")[0]
     title = re.search(r"<title[^>]*>(.*?)</title>", source, re.IGNORECASE | re.DOTALL)
-    clean = re.sub(
-        r"<(script|style)\b.*?</\1>", " ", source, flags=re.DOTALL | re.IGNORECASE
+    if re.search(BLOCK, source, re.IGNORECASE) or (
+        title and "captcha" in title[1].lower()
+    ):
+        raise Failure("access")
+    if not title:
+        raise Failure("structure")
+    canon = re.findall(
+        r'<link\s+rel=["\x27]canonical["\x27]\s+href=["\x27]([^"\x27]+)',
+        source,
+        re.IGNORECASE,
     )
-    body = html.unescape(re.sub("<[^>]+>", " ", clean))
-    value = extract(key, url, html.unescape(title[1]) if title else "", body)
+    if canon != [URLS[key]]:
+        raise Failure("identity")
+    marker = {
+        "Sapphic Garden": "ratebox__score",
+        "BLGLFlix": "k-fan-h",
+        "MyDramaList": "aggregateRating",
+    }[site]
+    clean = re.sub(
+        r"<!--.*?-->|<(script|style|aside|template)\b.*?</\1>",
+        " ",
+        source,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    boxes = re.findall(
+        r'<div\b[^>]*(?:class|itempropx?)=["\x27]'
+        + marker
+        + r'["\x27][^>]*>(.*?)</div>',
+        clean,
+        re.DOTALL | re.IGNORECASE,
+    )
+    text = " ".join(html.unescape(re.sub("<[^>]*>", " ", box)) for box in boxes)
+    value = extract(key, URLS[key], html.unescape(title[1]), text, meta)
+    if (
+        value is None
+        and not boxes
+        and not re.search(r"<script\b", source, re.IGNORECASE)
+    ):
+        raise Failure("structure")
+    return value
+
+
+def web(key, raw, browser, meta=None):
+    if meta is None:
+        meta = {}
+    url = URLS[key]
+    value = scoped(key, raw.decode(), meta)
     if value is not None:
         return value, "HTTP"
-    # Render only missing dynamic content. Never retry a denial or submit forms.
+    meta["method"] = "Playwright"
+    # Reuse the allowed document. Only static scripts and styles from this origin.
+    browser = browser() if callable(browser) else browser
     page = browser.new_page(user_agent=UA, service_workers="block")
     origin = url.split("/", 3)[2]
 
     def route(r):
         req = r.request
-        if req.url == url and req.resource_type == "document":
+        if req.url == url and req.resource_type == "document" and req.method == "GET":
             return r.fulfill(body=raw, content_type="text/html; charset=utf-8")
         if (
             req.method == "GET"
             and req.url.startswith("https://" + origin + "/")
-            and req.resource_type in ("script", "xhr", "fetch", "stylesheet")
+            and req.resource_type in ("script", "stylesheet")
+            and not re.search("vote|rating|ajax", req.url, re.IGNORECASE)
         ):
-            return r.continue_()
+            response = r.fetch(max_redirects=0, timeout=8000)
+            if response.status == 200:
+                return r.fulfill(response=response)
         r.abort()
 
     try:
         page.route("**/*", route)
-        page.goto(url, timeout=25000)
+        page.route_web_socket("**/*", lambda ws: ws.close())
+        page.goto(url, timeout=15000)
         page.wait_for_timeout(1500)
-        value = extract(key, page.url, page.title(), page.locator("body").inner_text())
+        if page.url != url:
+            raise Failure("identity")
+        value = scoped(key, page.content(), meta)
         if value is None:
-            raise ValueError("no rating")
+            raise Failure("extraction")
         return value, "Playwright"
     finally:
         page.close()
 
 
-def collect(keys):
+def collect(keys, data, report):
     results = {}
-    if any(k.startswith("IMDb/") for k in keys):
-        try:
-            rows = imdb(download(DATASET))
-            for tid in IDS:
-                key = "IMDb/" + tid
-                if key in keys and tid in rows:
-                    results[key] = (rows[tid], datetime.now(UTC).isoformat())
-                    print(key, rows[tid], DATASET, flush=True)
-        except (
-            ValueError,
-            OSError,
-            HTTPException,
-            EOFError,
-            zlib.error,
-            StopIteration,
-            BrowserError,
-        ) as exc:
-            print("IMDb dataset:", exc)
-    pages = [k for k in URLS if k in keys and not k.startswith("IMDb/")]
-    if pages:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(executable_path=shutil.which("chromium"))
-            for key in pages:
-                try:
-                    value, method = web(key, download(URLS[key]), browser)
-                    results[key] = (value, datetime.now(UTC).isoformat())
-                    print(URLS[key], method, value, flush=True)
-                except (
-                    ValueError,
-                    OSError,
-                    HTTPException,
-                    EOFError,
-                    zlib.error,
-                    StopIteration,
-                    BrowserError,
-                ) as exc:
-                    print(URLS[key], str(exc)[:180], flush=True)
-                time.sleep(2)
-            browser.close()
+    deadline = time.monotonic() + 480
+    with ExitStack() as stack:
+        browser = None
+        attempted = False
+
+        def launch():
+            nonlocal browser, attempted
+            if not attempted:
+                attempted = True
+                pw = stack.enter_context(sync_playwright())
+                browser = pw.chromium.launch(
+                    executable_path=shutil.which("chromium"), timeout=15000
+                )
+                stack.callback(browser.close)
+            if browser is None:
+                raise Failure("browser")
+            return browser
+
+        dataset = {}
+        imdb_error = None
+        rows = None
+        for key in sorted(keys):
+            official = key.startswith("IMDb/")
+            rec = report[key] = {
+                "url": URLS[key],
+                "method": "IMDb Official Dataset" if official else "HTTP",
+                "identity": False,
+                "status": "FAIL",
+                "http": None,
+            }
+            try:
+                if time.monotonic() >= deadline:
+                    raise Failure("budget")
+                if official:
+                    rec["source"] = DATASET
+                    if rows is None and not imdb_error:
+                        try:
+                            rows = imdb(download(DATASET, dataset, deadline))
+                        except Failure as exc:
+                            imdb_error = str(exc)
+                        except Exception:  # noqa: BLE001 - isolate malformed external responses
+                            imdb_error = "dataset"
+                    rec.update(dataset)
+                    if imdb_error:
+                        raise Failure(imdb_error)
+                    tid = key.split("/")[1]
+                    if tid not in rows:
+                        raise Failure("identity")
+                    value, rec["votes"] = rows[tid]
+                    rec["identity"] = True
+                else:
+                    time.sleep(2)
+                    raw = download(URLS[key], rec, deadline)
+                    value, rec["method"] = web(key, raw, launch, rec)
+                rec["rating"] = value
+                old = data["items"][key]
+                # Confirm exceptional changes on an independent run, not an immediate retry.
+                if (
+                    old.get("score") is not None
+                    and abs(value - old["score"]) >= 1.5
+                    and not official
+                ):
+                    pending = old.get("review")
+                    digest = hashlib.sha256(f"{key}:{value}".encode()).hexdigest()
+                    if (
+                        not pending
+                        or pending["digest"] != digest
+                        or (
+                            datetime.now(UTC) - datetime.fromisoformat(pending["at"])
+                        ).total_seconds()
+                        < 3600
+                    ):
+                        rec["review"] = digest
+                        raise Failure("anomaly_review")
+                rec["status"] = "PASS"
+                results[key] = (value, datetime.now(UTC).isoformat())
+            except Failure as e:
+                rec["error"] = str(e)
+            except BrowserError:
+                rec["error"] = "browser"
+            except Exception:  # noqa: BLE001 - isolate malformed external responses
+                rec["error"] = "structure" if rec["method"] == "HTTP" else "browser"
+            rec["checked"] = datetime.now(BKK).isoformat()
+            print(key, rec["status"], rec.get("error", ""), flush=True)
     return results
 
 
+def reject_constant(_):
+    raise ValueError("invalid JSON number")
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate JSON key")
+    return obj
+
+
+def load(path):
+    data = json.loads(
+        path.read_bytes(), object_pairs_hook=unique, parse_constant=reject_constant
+    )
+    validate(data)
+    return data
+
+
+def timestamp(value):
+    stamp = datetime.fromisoformat(value)
+    if not stamp.tzinfo:
+        raise ValueError("timestamp requires timezone")
+    return stamp
+
+
 def validate(data):
+    if not data.get("items"):
+        raise ValueError("empty items")
+    checked = timestamp(data["checked"])
     days = [row["day"] for row in data["history"]]
     if not days or days != sorted(set(days)) or set(data["items"]) != set(URLS):
         raise ValueError("incomplete snapshot or duplicate history")
     for row in data["history"]:
-        if datetime.strptime(row["day"], "%Y-%m-%d").date().isoformat() != row["day"]:
-            raise ValueError("invalid date")
+        if (
+            not row["scores"]
+            or datetime.strptime(row["day"], "%Y-%m-%d").date().isoformat()
+            != row["day"]
+        ):
+            raise ValueError("invalid history day")
         for key, score in row["scores"].items():
             if (
                 key not in URLS
@@ -220,12 +349,32 @@ def validate(data):
             ):
                 raise ValueError("invalid history")
     for item in data["items"].values():
+        if type(item["stale"]) != bool:
+            raise ValueError("invalid stale flag")
+        delta = item.get("delta")
+        if delta is not None and (
+            type(delta) not in (float, int) or not -9 <= delta <= 9
+        ):
+            raise ValueError("invalid delta")
+        if "review" in item:
+            timestamp(item["review"]["at"])
+            if not re.fullmatch("[0-9a-f]{64}", item["review"]["digest"]):
+                raise ValueError("bad review")
         if (
-            not datetime.fromisoformat(item["verified"]).tzinfo
+            item["verified"] is None
+            and item["score"] is None
+            and item["stale"]
+            and delta is None
+        ):
+            continue
+        if (
+            timestamp(item["verified"]) > checked
             or type(item["score"]) not in (float, int)
             or not 1 <= item["score"] <= 10
         ):
             raise ValueError("invalid saved rating")
+    if type(data["coverage"]) != int or not 0 <= data["coverage"] <= 16:
+        raise ValueError("invalid coverage")
 
 
 def targets(data, day, retry):
@@ -278,9 +427,11 @@ def merge(data, day, keys, results, stamp):
 
 def save(path, data):
     validate(data)
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(data, ensure_ascii=False, indent=2))
-    temp.replace(path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w") as tmp:
+        json.dump(data, tmp, ensure_ascii=False, indent=2, allow_nan=False)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    Path(tmp.name).replace(path)
 
 
 def rollback(current, backup):
@@ -299,6 +450,68 @@ def rollback(current, backup):
     return backup
 
 
+def run(args, path):
+    original = path.read_bytes()
+    data = load(path)
+    if args.rollback:
+        save(path, rollback(data, load(args.rollback)))
+        return
+    start = datetime.now(BKK)
+    day = start.date().isoformat()
+    if timestamp(data["checked"]) > start or data["history"][-1]["day"] > day:
+        raise ValueError("future snapshot")
+    keys = targets(data, day, args.retry)
+    report = {}
+    if not keys:
+        print("No pending ratings")
+        return
+    results = collect(keys, data, report)
+    missing = sorted(keys - results.keys())
+    now = datetime.now(BKK)
+    summary = {
+        "start": start.isoformat(),
+        "end": now.isoformat(),
+        "seconds": (now - start).total_seconds(),
+        "run": os.getenv("GITHUB_RUN_ID"),
+        "commit": os.getenv("GITHUB_SHA"),
+        "sources": report,
+        "before": hashlib.sha256(original).hexdigest(),
+        "after": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
+    print(f"{len(results)}/{len(keys)} verified. Missing: {missing}")
+    if summary["before"] != summary["after"]:
+        raise ValueError("concurrent change")
+    if args.audit:
+        out = Path("evidence")
+        out.mkdir(exist_ok=True)
+        (out / "live.json").write_text(json.dumps(summary, indent=2))
+        raise SystemExit(bool(missing))
+    if day != now.date().isoformat():
+        raise ValueError("check crossed midnight")
+    merge(data, day, keys, results, now.isoformat())
+    for key, rec in report.items():
+        item = data["items"][key]
+        if key in missing:
+            item["error"] = rec["error"]
+            if "review" in rec:
+                item["review"] = {"digest": rec["review"], "at": now.isoformat()}
+        else:
+            item.pop("review", None)
+            item.pop("error", None)
+            if key.startswith("IMDb/"):
+                item["downloaded"] = rec["downloaded"]
+                item["datasetModified"] = rec.get("last_modified")
+    backup = Path("backups")
+    backup.mkdir(exist_ok=True)
+    with (backup / (start.strftime("%Y%m%dT%H%M%S%f") + ".json")).open("xb") as f:
+        f.write(original)
+        f.flush()
+        os.fsync(f.fileno())
+    save(path, data)
+    if missing:
+        print("::warning::Unverified ratings: " + ", ".join(missing))
+
+
 def main():
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
@@ -307,25 +520,11 @@ def main():
     mode.add_argument("--rollback", type=Path)
     args = parser.parse_args()
     path = Path("data.json")
-    data = json.loads(path.read_text())
-    validate(data)
-    if args.rollback:
-        save(path, rollback(data, json.loads(args.rollback.read_text())))
-        return
-    day = datetime.now(BKK).date().isoformat()
-    keys = targets(data, day, args.retry)
-    if not keys:
-        print("No pending ratings")
-        return
-    results = collect(keys)
-    missing = sorted(keys - results.keys())
-    print(f"{len(results)}/{len(keys)} verified. Missing: {missing}")
-    if args.audit:
-        raise SystemExit(bool(missing))
-    merge(data, day, keys, results, datetime.now(UTC).isoformat())
-    save(path, data)
-    if missing:
-        print("::warning::Unverified ratings: " + ", ".join(missing))
+    with path.open() as f:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.fstat(f.fileno()).st_ino != path.stat().st_ino:
+            raise ValueError("snapshot changed")
+        run(args, path)
 
 
 if __name__ == "__main__":

@@ -150,7 +150,7 @@ class Sources(unittest.TestCase):
             report = {}
             self.assertFalse(u.collect({KEY}, self.data, report))
             self.data["items"][KEY]["review"] = {
-                "digest": report[KEY]["review"],
+                "digest": report[KEY]["review"]["digest"],
                 "at": (datetime.now(UTC) - timedelta(hours=2)).isoformat(),
             }
             self.assertIn(KEY, u.collect({KEY}, self.data, {}))

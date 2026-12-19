@@ -12,7 +12,8 @@ import shutil
 import tempfile
 import time
 from contextlib import ExitStack
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -211,6 +212,21 @@ def web(key, raw, browser, meta=None):
         page.close()
 
 
+def pending_review(key, old, score, observed):
+    """Preserve the first matching observation across jobs, including early retries."""
+    if old.get("score") is None:
+        return None
+    if abs(Decimal(str(score)) - Decimal(str(old["score"]))) < Decimal("1.5"):
+        return None
+    digest = hashlib.sha256(f"{key}:{score}".encode()).hexdigest()
+    prior = old.get("review")
+    if not prior or prior["digest"] != digest:
+        return {"digest": digest, "at": observed.isoformat()}
+    if observed - timestamp(prior["at"]) < timedelta(minutes=60):
+        return prior
+    return None
+
+
 def collect(keys, data, report):
     results = {}
     deadline = time.monotonic() + 480
@@ -271,27 +287,13 @@ def collect(keys, data, report):
                     raw = download(URLS[key], rec, deadline)
                     value, rec["method"] = web(key, raw, launch, rec)
                 rec["rating"] = value
-                old = data["items"][key]
-                # Confirm exceptional changes on an independent run, not an immediate retry.
-                if (
-                    old.get("score") is not None
-                    and abs(value - old["score"]) >= 1.5
-                    and not official
-                ):
-                    pending = old.get("review")
-                    digest = hashlib.sha256(f"{key}:{value}".encode()).hexdigest()
-                    if (
-                        not pending
-                        or pending["digest"] != digest
-                        or (
-                            datetime.now(UTC) - datetime.fromisoformat(pending["at"])
-                        ).total_seconds()
-                        < 3600
-                    ):
-                        rec["review"] = digest
-                        raise Failure("anomaly_review")
+                observed = datetime.now(UTC)
+                review = pending_review(key, data["items"][key], value, observed)
+                if review:
+                    rec["review"] = review
+                    raise Failure("anomaly_review")
                 rec["status"] = "PASS"
-                results[key] = (value, datetime.now(UTC).isoformat())
+                results[key] = (value, observed.isoformat())
             except Failure as e:
                 rec["error"] = str(e)
                 if str(e) == "rate_limit":
@@ -364,7 +366,8 @@ def validate(data):
             if item.get(field) is not None:
                 timestamp(item[field])
         if "review" in item:
-            timestamp(item["review"]["at"])
+            if timestamp(item["review"]["at"]) > checked:
+                raise ValueError("future review")
             if not re.fullmatch("[0-9a-f]{64}", item["review"]["digest"]):
                 raise ValueError("bad review")
         if (
@@ -508,7 +511,7 @@ def run(args, path):
         if key in missing:
             item["error"] = rec["error"]
             if "review" in rec:
-                item["review"] = {"digest": rec["review"], "at": now.isoformat()}
+                item["review"] = rec["review"]
         else:
             item.pop("review", None)
             item.pop("error", None)

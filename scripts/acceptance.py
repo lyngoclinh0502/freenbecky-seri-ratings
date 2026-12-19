@@ -98,6 +98,14 @@ class Acceptance(unittest.TestCase):
                 if engine == "chromium"
                 else None
             )
+            self.assertEqual(browser.browser_type.name, engine)
+            proof = {
+                "engine": engine,
+                "version": browser.version,
+                "widths": [],
+                "screenshots": [],
+            }
+            print(f"Launching {engine} {browser.version}", flush=True)
             # Exercise the dynamic fallback with an isolated, in-memory DOM.
             raw = f'<title>{TITLE}</title><link rel="canonical" href="{URL}"><body><div itempropx="aggregateRating"></div><script>document.querySelector("div").textContent="{TEXT}"</script>'
             self.assertEqual(u.web(KEY, raw.encode(), browser), (7.7, "Playwright"))
@@ -123,9 +131,9 @@ class Acceptance(unittest.TestCase):
                                 "document.documentElement.scrollWidth<=innerWidth"
                             )
                         )
-                        page.screenshot(
-                            path=OUT / f"{engine}-{name}-{w}.png", full_page=True
-                        )
+                        shot = OUT / f"{engine}-{name}-{w}.png"
+                        page.screenshot(path=shot, full_page=True)
+                        proof["screenshots"].append(shot.name)
 
                     self.assertEqual(
                         set(
@@ -216,7 +224,12 @@ class Acceptance(unittest.TestCase):
                     )
                     self.assertFalse(errors)
                     page.close()
+                    proof["widths"].append(w)
+                    print(f"{engine} {w}px complete", flush=True)
             browser.close()
+            self.assertEqual(proof["widths"], [1440, 390, 320])
+            self.assertEqual(len(set(proof["screenshots"])), 24)
+            (OUT / f"{engine}.json").write_text(json.dumps(proof, indent=2))
 
 
 if __name__ == "__main__":

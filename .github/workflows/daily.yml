@@ -34,8 +34,11 @@ jobs:
           git push
       - name: Prepare website
         run: |
-          mkdir -p _site
-          cp index.html data.json _site/
+          mkdir -p _site/rating
+          cp index.html data.json _site/rating/
+          printf '%s\n' '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url=rating/"><title>FreenBecky Support</title><a href="rating/">FreenBecky Rating Board</a></html>' > _site/index.html
+          python -m json.tool _site/rating/data.json > /dev/null
+          test -s _site/rating/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

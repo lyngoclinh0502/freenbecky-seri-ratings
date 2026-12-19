@@ -1,0 +1,86 @@
+name: Rating Source Test 3
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/rating-test-3.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Compare HTTP and browser without publishing
+        run: |
+          python - <<'PY'
+          import ast, re, html, time, urllib.request, gzip, json, os
+          from playwright.sync_api import sync_playwright
+          from datetime import datetime, timezone
+          tree=ast.parse(open('scripts/update.py').read())
+          groups=ast.literal_eval(next(n.value for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='groups' for t in n.targets)))
+          report=[]
+          def log(s):
+              print(s,flush=True)
+              report.append(s)
+          def extract(body,pattern):
+              if re.search(r'just a moment|verify you are human|request is being verified|one moment, please',body,re.I):
+                  return 'BLOCKED'
+              m=set(re.findall(pattern,body,re.I))
+              return str(m) if len(m)==1 and 1<=float(next(iter(m))[0])<=10 else 'NO UNIQUE MATCH'
+          log(datetime.now(timezone.utc).isoformat())
+          try:
+              with urllib.request.urlopen('https://datasets.imdbws.com/title.ratings.tsv.gz',timeout=60) as r:
+                  log('IMDb Last-Modified: '+str(r.headers.get('Last-Modified')))
+                  rows=gzip.decompress(r.read()).decode().splitlines()
+              ids={'tt23725386','tt31790849','tt36626294','tt28766949'}
+              for row in rows:
+                  if row.split('\t')[0] in ids: log('IMDb dataset '+row)
+          except Exception as e: log('IMDb dataset error '+str(e))
+          with sync_playwright() as p:
+              browser=p.chromium.launch()
+              for site,(base,slugs,pattern) in groups.items():
+                  for slug in slugs:
+                      url=base+slug+('/' if site!='MyDramaList' else '')
+                      log('\n'+url)
+                      start=time.monotonic()
+                      blocked=False
+                      try:
+                          with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'FreenBeckyRatingBoard/1.0 (read-only daily rating check)'}),timeout=20) as r:
+                              raw=r.read().decode('utf-8','replace')
+                              blocked=r.headers.get('cf-mitigated')=='challenge'
+                              log('HTTP status '+str(r.status)+' final '+r.url)
+                          body=html.unescape(re.sub(r'<[^>]+>',' ',re.sub(r'<(script|style)\b.*?</\1>',' ',raw,flags=re.S|re.I)))
+                          result=extract(re.sub(r'\s+',' ',body),pattern)
+                          blocked=blocked or result=='BLOCKED'
+                          log('HTTP candidate '+result)
+                      except Exception as e:
+                          blocked=getattr(e,'code',0) in (401,403,429) or getattr(e,'headers',{}).get('cf-mitigated')=='challenge'
+                          log('HTTP error '+str(e))
+                      log('HTTP seconds '+str(round(time.monotonic()-start,2)))
+                      if blocked:
+                          log('Browser skipped: access restriction')
+                          continue
+                      page=browser.new_page()
+                      start=time.monotonic()
+                      try:
+                          response=page.goto(url,wait_until='domcontentloaded',timeout=25000)
+                          body=page.locator('body').inner_text(timeout=10000)
+                          log('Browser status '+str(response.status if response else None)+' final '+page.url+' title '+page.title())
+                          log('Browser candidate '+extract(re.sub(r'\s+',' ',body),pattern))
+                          for m in list(re.finditer(pattern,re.sub(r'\s+',' ',body),re.I))[:5]: log('Visible evidence '+m.group(0))
+                      except Exception as e: log('Browser error '+str(e))
+                      finally:
+                          page.close()
+                          log('Browser seconds '+str(round(time.monotonic()-start,2)))
+                      time.sleep(3)
+              browser.close()
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write('\n```\n'+'\n'.join(report)+'\n```\n')
+          PY

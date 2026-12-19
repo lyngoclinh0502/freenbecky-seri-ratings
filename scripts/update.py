@@ -76,17 +76,23 @@ stamp=datetime.now(timezone.utc).isoformat()
 day=datetime.now(timezone.utc).astimezone(timezone(__import__("datetime").timedelta(hours=7))).date().isoformat()
 for key,item in data["items"].items():
     item["stale"]=key not in scores
+    if item["stale"]: item["delta"]=None
 for key,score in scores.items():
     old=data["items"].get(key,{})
-    data["items"][key]={"score":score,"verified":stamp,"stale":False,"delta":round(score-old["score"],1) if "score" in old else None}
+    previous=[h["scores"][key] for h in sorted(data["history"],key=lambda h:h["day"]) if h["day"]<day and key in h["scores"]]
+    baseline=previous[-1] if previous else (old["score"]-old["delta"] if old.get("delta") is not None else old.get("score"))
+    data["items"][key]={**old,"score":score,"verified":stamp,"stale":False,"delta":round(score-baseline,1) if baseline is not None else None}
 data["checked"]=stamp
 merged={}
 for h in data["history"]:
     if h["day"]==day:
         merged.update(h["scores"])
 merged.update(scores)
-data["history"]=[h for h in data["history"] if h["day"]!=day]+[{"day":day,"scores":merged}]
+if merged:
+    data["history"]=[h for h in data["history"] if h["day"]!=day]+[{"day":day,"scores":merged}]
 data["coverage"]=len(scores)
 data["history"].sort(key=lambda h:h["day"])
-path.write_text(json.dumps(data,ensure_ascii=False,indent=2))
+tmp=path.with_suffix(".tmp")
+tmp.write_text(json.dumps(data,ensure_ascii=False,indent=2))
+tmp.replace(path)
 

@@ -10,7 +10,6 @@ import os
 import re
 import shutil
 import tempfile
-import time
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -20,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
+from scheduler import isolated_attempt, schedule
 from transport import BLOCK, UA, Failure, download
 
 groups = {
@@ -227,83 +227,88 @@ def pending_review(key, old, score, observed):
     return None
 
 
+def read_once(source, deadline):
+    """Return sanitized metadata and verified candidates for a single physical read."""
+    official = source == "IMDb"
+    meta = {
+        "method": "IMDb Official Dataset" if official else "HTTP",
+        "http": None,
+        "identity": False,
+    }
+    try:
+        raw = download(DATASET if official else URLS[source], meta, deadline)
+        if official:
+            rows = imdb(raw)
+            values = {"IMDb/" + tid: row for tid, row in rows.items()}
+        else:
+            with ExitStack() as stack:
+
+                def launch():
+                    pw = stack.enter_context(sync_playwright())
+                    browser = pw.chromium.launch(
+                        executable_path=shutil.which("chromium"), timeout=15000
+                    )
+                    stack.callback(browser.close)
+                    return browser
+
+                value, meta["method"] = web(source, raw, launch, meta)
+                values = {source: [value, meta["votes"]]}
+        meta["values"] = values
+        meta["observed"] = datetime.now(UTC).isoformat()
+    except Failure as exc:
+        meta["error"] = str(exc)
+    except BrowserError:
+        meta["error"] = "browser"
+    except Exception:  # noqa: BLE001 - one unreadable response cannot abort other platforms
+        meta["error"] = (
+            "dataset"
+            if official
+            else ("browser" if meta["method"] == "Playwright" else "structure")
+        )
+    meta["checked"] = datetime.now(BKK).isoformat()
+    return meta
+
+
 def collect(keys, data, report):
     results = {}
-    deadline = time.monotonic() + 480
-    with ExitStack() as stack:
-        browser = None
-        attempted = False
-
-        def launch():
-            nonlocal browser, attempted
-            if not attempted:
-                attempted = True
-                pw = stack.enter_context(sync_playwright())
-                browser = pw.chromium.launch(
-                    executable_path=shutil.which("chromium"), timeout=15000
-                )
-                stack.callback(browser.close)
-            if browser is None:
-                raise Failure("browser")
-            return browser
-
-        dataset = {}
-        imdb_error = None
-        rows = None
-        paused = set()
-        for key in sorted(keys):
-            official = key.startswith("IMDb/")
-            rec = report[key] = {
-                "url": URLS[key],
-                "method": "IMDb Official Dataset" if official else "HTTP",
-                "identity": False,
-                "status": "FAIL",
-                "http": None,
-            }
-            try:
-                if time.monotonic() >= deadline:
-                    raise Failure("budget")
-                if official:
-                    rec["source"] = DATASET
-                    if rows is None and not imdb_error:
-                        try:
-                            rows = imdb(download(DATASET, dataset, deadline))
-                        except Failure as exc:
-                            imdb_error = str(exc)
-                        except Exception:  # noqa: BLE001 - isolate malformed external responses
-                            imdb_error = "dataset"
-                    rec.update(dataset)
-                    if imdb_error:
-                        raise Failure(imdb_error)
-                    tid = key.split("/")[1]
-                    if tid not in rows:
-                        raise Failure("identity")
-                    value, rec["votes"] = rows[tid]
-                    rec["identity"] = True
-                else:
-                    if key.split("/")[0] in paused:
-                        raise Failure("rate_limit")
-                    time.sleep(2)
-                    raw = download(URLS[key], rec, deadline)
-                    value, rec["method"] = web(key, raw, launch, rec)
-                rec["rating"] = value
-                observed = datetime.now(UTC)
-                review = pending_review(key, data["items"][key], value, observed)
-                if review:
-                    rec["review"] = review
-                    raise Failure("anomaly_review")
+    sources = {k: ("IMDb" if k.startswith("IMDb/") else k) for k in keys}
+    outcomes = schedule(sources.values(), isolated_attempt)
+    for key, source in sorted(sources.items()):
+        info = outcomes[source]
+        row = info.get("values", {}).get(key)
+        rec = report[key] = {
+            "method": "IMDb Official Dataset" if source == "IMDb" else "HTTP",
+            "http": None,
+            "identity": False,
+            "checked": datetime.now(BKK).isoformat(),
+            **{k: v for k, v in info.items() if k not in ("values", "observed")},
+            "url": URLS[key],
+            "status": "FAIL",
+        }
+        if source == "IMDb":
+            rec["source"] = DATASET
+        if row is None:
+            rec.setdefault("error", "identity")
+        else:
+            value, rec["votes"] = row
+            rec.update(rating=value, identity=True)
+            review = pending_review(
+                key, data["items"][key], value, timestamp(info["observed"])
+            )
+            if review:
+                rec.update(review=review, error="anomaly_review")
+            else:
                 rec["status"] = "PASS"
-                results[key] = (value, observed.isoformat())
-            except Failure as e:
-                rec["error"] = str(e)
-                if str(e) == "rate_limit":
-                    paused.add(key.split("/")[0])
-            except BrowserError:
-                rec["error"] = "browser"
-            except Exception:  # noqa: BLE001 - isolate malformed external responses
-                rec["error"] = "structure" if rec["method"] == "HTTP" else "browser"
-            rec["checked"] = datetime.now(BKK).isoformat()
-            print(key, rec["status"], rec.get("error", ""), flush=True)
+                results[key] = (value, info["observed"])
+        print(
+            key,
+            rec["status"],
+            rec.get("error", ""),
+            rec.get("stop", ""),
+            "attempts",
+            rec["attempts"],
+            flush=True,
+        )
     return results
 
 

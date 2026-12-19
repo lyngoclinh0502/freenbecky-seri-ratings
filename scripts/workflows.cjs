@@ -19,6 +19,10 @@ assert.ok(inspect([{...runs[0],status:'queued'},runs[1]]).problems.includes('09:
 assert.ok(inspect(runs,'failure').problems.includes('Deployment failure'));
 snapshot.items['IMDb/tt23725386']={verified:'2026-12-17T00:00:00Z',error:'untrusted'};
 assert.deepEqual(inspect().problems,['IMDb / GAP — not verified today']);
+for (const error of ['worker','circuit_open','network']) {
+  snapshot.items['IMDb/tt23725386'].error=error;
+  assert.deepEqual(inspect().problems,['IMDb / GAP — '+error]);
+}
 snapshot.checked='2026-12-17T00:00:00Z';
 assert.ok(inspect().problems.includes('Snapshot missing or outdated'));
 const context={repo:{owner:'admin',repo:'board'},serverUrl:'https://github.com',runId:42};

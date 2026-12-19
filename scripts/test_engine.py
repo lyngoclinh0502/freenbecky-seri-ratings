@@ -5,16 +5,23 @@ import socket
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stdout
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
 
+import scheduler
 import transport as t
 import update as u
 
 KEY = "BLGLFlix/gap"
 URL = u.URLS[KEY]
+
+
+def in_process(source, seconds):
+    """Use the real reader with the test process's mocked sockets and clock."""
+    return u.read_once(source, time.monotonic() + seconds)
 
 
 def doc(value="9.2", title="GAP The Series (2022)", url=URL):
@@ -28,16 +35,21 @@ def error(code, wait="0", body=b""):
 class Transport(unittest.TestCase):
     def attempt(self, errors):
         response = MagicMock(status=200, url=URL, headers={})
-        response.read.return_value = b"ok"
+        response.read.return_value = doc().encode()
         response.__enter__.return_value = response
         with (
             patch("transport.urllib.request.build_opener") as build,
-            patch("transport.time.sleep") as sleep,
+            patch("scheduler.time.sleep") as sleep,
+            patch("scheduler.time.monotonic", return_value=100.0),
+            patch("scheduler.random.uniform", return_value=0.25),
         ):
             opener = build.return_value.open
             opener.side_effect = [*errors, response]
             try:
-                return t.download(URL, {}, time.monotonic() + 120)
+                result = scheduler.schedule([KEY], in_process)[KEY]
+                if "error" in result:
+                    raise t.Failure(result["error"])
+                return result["values"][KEY]
             finally:
                 self.calls = opener.call_count
                 self.waits = sleep.call_args_list
@@ -49,11 +61,11 @@ class Transport(unittest.TestCase):
             ConnectionResetError(),
             *[error(x) for x in (500, 502, 503, 504)],
         ]:
-            self.assertEqual(self.attempt([e]), b"ok")
+            self.assertEqual(self.attempt([e]), [9.2, 505])
             self.assertEqual(self.calls, 2)
 
     def test_limit_and_retry_after(self):
-        self.assertEqual(self.attempt([error(429, "7")]), b"ok")
+        self.assertEqual(self.attempt([error(429, "7")]), [9.2, 505])
         self.assertGreaterEqual(self.waits[0].args[0], 7)
         for e in [error(403), error(429, "120"), error(503, body=b"CAPTCHA")]:
             with self.assertRaises(t.Failure):
@@ -70,6 +82,7 @@ class Transport(unittest.TestCase):
 class Sources(unittest.TestCase):
     def setUp(self):
         self.data = u.load(Path("data.json"))
+        self.enterContext(patch("update.isolated_attempt", new=in_process))
 
     def test_sapphic(self):
         key = "Sapphic Garden/gap"
@@ -124,7 +137,7 @@ class Sources(unittest.TestCase):
                 self.assertFalse(u.collect({"IMDb/tt23725386"}, self.data, report))
             self.assertEqual(report["IMDb/tt23725386"]["status"], "FAIL")
 
-    @patch("update.time.sleep")
+    @patch("scheduler.time.sleep")
     def test_browser_failure_isolated(self, _):
         report = {}
         with (
@@ -144,7 +157,7 @@ class Sources(unittest.TestCase):
         self.assertEqual(report[KEY]["error"], "browser")
         self.assertEqual(set(results), {"BLGLFlix/the-air"})
 
-    @patch("update.time.sleep")
+    @patch("scheduler.time.sleep")
     def test_anomaly(self, _):
         with patch("update.download", return_value=doc("5.1").encode()):
             report = {}
@@ -215,7 +228,9 @@ class Sources(unittest.TestCase):
                 clock.now.return_value = datetime.fromisoformat(
                     self.data["checked"]
                 ) + timedelta(days=1)
-                u.run(Namespace(rollback=None, retry=False, audit=False), file)
+                with redirect_stdout(io.StringIO()) as output:
+                    u.run(Namespace(rollback=None, retry=False, audit=False), file)
+                self.assertIn("::warning::Unverified ratings:", output.getvalue())
             (backup,) = Path("backups").glob("*.json")
             self.assertEqual(backup.read_bytes(), original)
             self.assertEqual(u.load(file)["coverage"], 0)

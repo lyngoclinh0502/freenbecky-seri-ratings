@@ -8,7 +8,7 @@ const ids = {
   BLGLFlix: ['gap','the-loyal-pin','the-air','uranus2324'],
   MyDramaList: ['707221-gap','756591-pin-phak','784758-the-air','754739-uranus-2324','811580-uranus2325-special-version']
 };
-const safeErrors = new Set('network http access rate_limit budget server structure extraction conflict identity dataset browser anomaly_review oversize'.split(' '));
+const safeErrors = new Set('network worker circuit_open http access rate_limit budget server structure extraction conflict identity dataset browser anomaly_review oversize'.split(' '));
 const day = ms => new Date(ms+7*3600000).toISOString().slice(0,10);
 
 function assess(snapshot,now,runs,deployment) {

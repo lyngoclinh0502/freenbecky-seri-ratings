@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import update as u
-from test_engine import KEY, URL, doc
+from test_engine import KEY, URL, doc, in_process
 
 SNAPSHOT = Path("data.json")
 
@@ -26,6 +26,7 @@ def simulate(stamp, candidate, mode):
     def read_web(key, raw, launch, report):
         if key == KEY:
             return original_web(key, raw, launch, report)
+        report["votes"] = 1
         return items[key]["score"], "HTTP"
 
     def download(url, meta, deadline):
@@ -37,7 +38,8 @@ def simulate(stamp, candidate, mode):
     argv = ["update.py"] if mode == "daily" else ["update.py", "--retry"]
     with (
         patch("update.datetime", wraps=datetime) as clock,
-        patch("update.time.sleep"),
+        patch("scheduler.time.sleep"),
+        patch("update.isolated_attempt", new=in_process),
         patch("update.download", side_effect=download) as get,
         patch("update.web", side_effect=read_web),
         patch(
@@ -57,8 +59,9 @@ def simulate(stamp, candidate, mode):
                     "Full refresh must check all titles and share the IMDb download"
                 )
         else:
-            get.assert_called_once()
-            if get.call_args.args[0] != URL:
+            if get.call_count != (3 if candidate == "offline" else 1):
+                raise AssertionError("Unexpected number of attempts")
+            if any(call.args[0] != URL for call in get.call_args_list):
                 raise AssertionError("Retry requested an unrelated source")
 
 

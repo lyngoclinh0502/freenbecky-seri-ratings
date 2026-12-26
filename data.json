@@ -2,97 +2,97 @@
   "items": {
     "IMDb/tt23725386": {
       "score": 8.5,
-      "verified": "2026-12-25T03:00:23.928200+00:00",
+      "verified": "2026-12-26T02:57:31.423012+00:00",
       "stale": false,
       "delta": 0.0
     },
     "IMDb/tt31790849": {
       "score": 8.8,
-      "verified": "2026-12-25T03:00:23.928200+00:00",
+      "verified": "2026-12-26T02:57:31.423012+00:00",
       "stale": false,
       "delta": 0.0
     },
     "IMDb/tt36626294": {
       "score": 8.4,
-      "verified": "2026-12-25T03:00:23.928200+00:00",
+      "verified": "2026-12-26T02:57:31.423012+00:00",
       "stale": false,
       "delta": 0.0
     },
     "IMDb/tt28766949": {
       "score": 6.3,
-      "verified": "2026-12-25T03:00:23.928200+00:00",
+      "verified": "2026-12-26T02:57:31.423012+00:00",
       "stale": false,
       "delta": 0.0
     },
     "Sapphic Garden/the-loyal-pin": {
       "score": 9.8,
-      "verified": "2026-12-25T03:00:23.928200+00:00",
+      "verified": "2026-12-26T02:57:31.423012+00:00",
       "stale": false,
       "delta": 0.0
     },
     "Sapphic Garden/the-air": {
       "score": 9.8,
-      "verified": "2026-12-25T03:00:23.928200+00:00",
+      "verified": "2026-12-26T02:57:31.423012+00:00",
       "stale": false,
       "delta": 0.0
     },
     "MyDramaList/707221-gap": {
       "score": 7.7,
-      "verified": "2026-12-25T03:00:23.928200+00:00",
+      "verified": "2026-12-26T02:57:31.423012+00:00",
       "stale": false,
       "delta": 0.0
     },
     "MyDramaList/756591-pin-phak": {
       "score": 8.4,
-      "verified": "2026-12-25T03:00:23.928200+00:00",
+      "verified": "2026-12-26T02:57:31.423012+00:00",
       "stale": false,
       "delta": 0.0
     },
     "MyDramaList/784758-the-air": {
       "score": 8.2,
-      "verified": "2026-12-25T03:00:23.928200+00:00",
+      "verified": "2026-12-26T02:57:31.423012+00:00",
       "stale": false,
       "delta": 0.0
     },
     "MyDramaList/754739-uranus-2324": {
       "score": 7.7,
-      "verified": "2026-12-25T03:00:23.928200+00:00",
+      "verified": "2026-12-26T02:57:31.423012+00:00",
       "stale": false,
       "delta": 0.0
     },
     "MyDramaList/811580-uranus2325-special-version": {
       "score": 7.8,
-      "verified": "2026-12-25T03:00:23.928200+00:00",
+      "verified": "2026-12-26T02:57:31.423012+00:00",
       "stale": false,
       "delta": 0.0
     },
     "Sapphic Garden/gap": {
       "score": 9.7,
-      "verified": "2026-12-25T03:00:23.928200+00:00",
+      "verified": "2026-12-26T02:57:31.423012+00:00",
       "stale": false,
       "delta": 0.0
     },
     "BLGLFlix/gap": {
       "score": 9.2,
-      "verified": "2026-12-25T03:00:23.928200+00:00",
+      "verified": "2026-12-26T02:57:31.423012+00:00",
       "stale": false,
       "delta": 0.0
     },
     "BLGLFlix/the-loyal-pin": {
       "score": 9.0,
-      "verified": "2026-12-25T03:00:23.928200+00:00",
-      "stale": false,
-      "delta": 0.1
-    },
-    "BLGLFlix/the-air": {
-      "score": 9.3,
-      "verified": "2026-12-25T03:00:23.928200+00:00",
+      "verified": "2026-12-26T02:57:31.423012+00:00",
       "stale": false,
       "delta": 0.0
     },
+    "BLGLFlix/the-air": {
+      "score": 9.2,
+      "verified": "2026-12-26T02:57:31.423012+00:00",
+      "stale": false,
+      "delta": -0.1
+    },
     "BLGLFlix/uranus2324": {
       "score": 9.3,
-      "verified": "2026-12-25T03:00:23.928200+00:00",
+      "verified": "2026-12-26T02:57:31.423012+00:00",
       "stale": false,
       "delta": 0.0
     }
@@ -237,8 +237,29 @@
         "MyDramaList/754739-uranus-2324": 7.7,
         "MyDramaList/811580-uranus2325-special-version": 7.8
       }
+    },
+    {
+      "day": "2026-12-26",
+      "scores": {
+        "IMDb/tt23725386": 8.5,
+        "IMDb/tt31790849": 8.8,
+        "IMDb/tt36626294": 8.4,
+        "IMDb/tt28766949": 6.3,
+        "Sapphic Garden/gap": 9.7,
+        "Sapphic Garden/the-loyal-pin": 9.8,
+        "Sapphic Garden/the-air": 9.8,
+        "BLGLFlix/gap": 9.2,
+        "BLGLFlix/the-loyal-pin": 9.0,
+        "BLGLFlix/the-air": 9.2,
+        "BLGLFlix/uranus2324": 9.3,
+        "MyDramaList/707221-gap": 7.7,
+        "MyDramaList/756591-pin-phak": 8.4,
+        "MyDramaList/784758-the-air": 8.2,
+        "MyDramaList/754739-uranus-2324": 7.7,
+        "MyDramaList/811580-uranus2325-special-version": 7.8
+      }
     }
   ],
-  "checked": "2026-12-25T03:00:23.928200+00:00",
+  "checked": "2026-12-26T02:57:31.423012+00:00",
   "coverage": 16
 }
